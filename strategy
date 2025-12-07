@@ -1,0 +1,67 @@
+//@version=6
+strategy("Van Thorpe with Trading Hours Filter", overlay=true, initial_capital=100000, default_qty_value=1)
+
+// User Inputs for Trading Hours
+useTradingHours = input.bool(true, "Use Trading Hours Filter")
+startHour = input.int(9, "Start Hour", minval=0, maxval=23)
+startMinute = input.int(30, "Start Minute", minval=0, maxval=59)
+endHour = input.int(16, "End Hour", minval=0, maxval=23)
+endMinute = input.int(0, "End Minute", minval=0, maxval=59)
+
+// Trading Hours Filter
+isTradingHours = not useTradingHours or (hour >= startHour and minute >= startMinute) and (hour < endHour or (hour == endHour and minute < endMinute))
+
+// Reward-to-Risk Ratio and ATR Inputs
+rrRatio     = input.float(2.0,  "Reward-to-Risk Ratio", tooltip="Take-profit is (stop_loss_distance * rrRatio)")
+atrPeriod   = input.int(14,     "ATR Period")
+atrMultiple = input.float(1.0,  "ATR Multiple for Stop", tooltip="Stop distance = ATR * this multiple")
+
+// === CALCULATIONS ===
+
+// -- We use two random values on each *new* bar --
+// 1) `randomSignalValue`: integer from 1..100 => if divisible by 9, we attempt an entry.
+var float randomSignalValue = na
+// 2) `randomDirectionValue`: float from 0..1 => if < 0.5 => LONG, else SHORT
+var float randomDirectionValue = na
+
+if barstate.isnew
+    randomSignalValue    := math.random(1, 101)
+    randomDirectionValue := math.random(0, 1)
+
+// Convert the random float into an integer [1..100]
+int signalInt = math.floor(randomSignalValue)  // e.g. 73, 9, 45, etc.
+
+// Entry signal triggers if `signalInt` mod 9 == 0
+bool entrySignal = (signalInt % 9 == 0)
+
+// Direction is a coin flip
+bool isLong = (randomDirectionValue < 0.5)
+
+// === ATR-based Stop & Target ===
+float atrVal     = ta.atr(atrPeriod)
+float stopDist   = atrVal * atrMultiple
+float targetDist = stopDist * rrRatio
+
+// === ENTRY LOGIC (Limit at the bar's Open) ===
+bool canEnter    = strategy.position_size == 0            // no current position
+
+if canEnter and entrySignal and isTradingHours
+    if isLong
+        strategy.order("Long Entry", strategy.long)
+    else if not isLong
+        strategy.order("Short Entry", strategy.short)
+
+// === EXIT LOGIC ===
+// Use ATR-based stops & targets
+
+if strategy.position_size > 0
+    // LONG position
+    strategy.exit("Exit Long", from_entry="Long Entry",
+       stop  = strategy.position_avg_price - stopDist,
+       limit = strategy.position_avg_price + targetDist)
+
+if strategy.position_size < 0
+    // SHORT position
+    strategy.exit("Exit Short", from_entry="Short Entry",
+       stop  = strategy.position_avg_price + stopDist,
+       limit = strategy.position_avg_price - targetDist)
